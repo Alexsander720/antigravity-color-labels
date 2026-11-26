@@ -1,0 +1,14 @@
+# Personal conversation color assignments (UUID -> color)
+colors.json
+colors.json.tmp
+
+# Python caches
+__pycache__/
+*.pyc
+*.pyo
+
+# Temporary & backup files
+*.bak
+*.tmp
+.DS_Store
+Thumbs.db
