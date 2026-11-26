@@ -6,6 +6,10 @@
 
 Right-click any conversation in Antigravity's sidebar (or click `⋮`) and tag it with a rich, muted dark-theme color fill — just like coloring layers in Photoshop.
 
+<p align="center">
+  <img src="docs/preview.png" alt="Antigravity Color Labels preview" width="612" />
+</p>
+
 ## Features
 
 - **Native Right-Click Menu Integration**: Adds a **Chat Color ▸** submenu directly into Antigravity's native context menu (right below `Split ▸`) with crisp HiDPI rounded-square color icons and active checkmarks.
