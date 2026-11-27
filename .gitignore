@@ -7,8 +7,10 @@ __pycache__/
 *.pyc
 *.pyo
 
-# Temporary & backup files
+# Temporary, log & backup files
 *.bak
 *.tmp
+*.log
+*.lock
 .DS_Store
 Thumbs.db

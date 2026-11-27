@@ -69,9 +69,9 @@ Pass `--asar /path/to/app.asar` if Antigravity is installed in a non-default loc
 
 ## Surviving Antigravity Updates
 
-Antigravity auto-updates overwrite `app.asar`. After an update:
-- Re-run `patch.ps1` (`Install.cmd`), **or**
-- Launch Antigravity through `launch_antigravity.ps1` (pin it to a shortcut) — it checks `app.asar` in <1s and automatically re-applies the hook if an update overwrote it. Your `colors.json` is stored outside `app.asar` and is never lost.
+**Automatic out of the box:** `main_hook.js` detects when Antigravity quits to install an auto-update (`updater:state-changed` / pending updater installer) and spawns a short-lived, hidden `repatch_after_update.py` watcher. As soon as the installer writes the new `app.asar`, the watcher automatically re-applies the patch (restarting Antigravity seamlessly if it already booted unpatched) — zero resident daemon, zero manual steps.
+
+**Extra safety net:** You can also launch Antigravity via `launch_antigravity.pyw` (zero-flash silent launcher with `pythonw.exe`) or `launch_antigravity.ps1` — it checks `app.asar` in ~30ms and re-patches automatically if an update happened offline or via manual installer. Your `colors.json` is stored outside `app.asar` and is never lost.
 
 ## Customization
 

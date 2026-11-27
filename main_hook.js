@@ -3,6 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
 
 let electron = null;
 function getElectron() {
@@ -103,6 +105,149 @@ const trackedContents = new Set();
 const ctxTargetBySender = new Map();
 const iconCache = new Map();
 let ipcRegistered = false;
+let quitHookRegistered = false;
+let updatePending = false;
+let watcherSpawned = false;
+let cachedAsarSha = '';
+let cachedAsarMtimeMs = 0;
+
+const UPDATE_PENDING_STATES = new Set(['downloading', 'downloaded', 'updating', 'ready']);
+
+function getAsarPath() {
+  try {
+    if (process.resourcesPath) {
+      const p = path.join(process.resourcesPath, 'app.asar');
+      if (fs.existsSync(p)) return p;
+    }
+  } catch {}
+  return null;
+}
+
+function hasNewPendingUpdate() {
+  if (process.platform !== 'win32') return false;
+  try {
+    const localAppData = process.env.LOCALAPPDATA;
+    if (!localAppData) return false;
+    const infoPath = path.join(localAppData, 'antigravity-updater', 'pending', 'update-info.json');
+    if (!fs.existsSync(infoPath)) return false;
+    const st = fs.statSync(infoPath);
+    // Ignore leftover update-info.json older than the currently installed app.asar
+    if (cachedAsarMtimeMs > 0 && st.mtimeMs <= cachedAsarMtimeMs + 5000) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findPythonForWatcher() {
+  if (process.platform !== 'win32') {
+    return 'python3';
+  }
+  const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const localAppData = process.env.LOCALAPPDATA || '';
+  const extraDirs = [
+    path.join(localAppData, 'Python', 'bin'),
+    ...pathDirs,
+  ];
+  const isStoreStub = (p) => p.toLowerCase().includes('\\windowsapps\\');
+
+  // Prefer real pythonw.exe (no console window), then real python.exe, then fallback
+  for (const exeName of ['pythonw.exe', 'python.exe']) {
+    let stubFallback = null;
+    for (const dir of extraDirs) {
+      const full = path.join(dir, exeName);
+      try {
+        if (fs.existsSync(full)) {
+          if (!isStoreStub(full)) return full;
+          if (!stubFallback) stubFallback = full;
+        }
+      } catch {}
+    }
+    if (stubFallback) return stubFallback;
+  }
+  return 'pythonw.exe';
+}
+
+function spawnPostUpdateWatcher(reason) {
+  if (watcherSpawned) return;
+  const watcherScript = path.join(MOD_DIR, 'repatch_after_update.py');
+  const asarPath = getAsarPath();
+  if (!asarPath || !fs.existsSync(watcherScript)) return;
+
+  watcherSpawned = true;
+  const py = findPythonForWatcher();
+  const args = [
+    watcherScript,
+    '--asar', asarPath,
+    '--exe', process.execPath,
+    '--mod-dir', MOD_DIR,
+    '--orig-pid', String(process.pid),
+  ];
+  if (cachedAsarSha) {
+    args.push('--orig-sha', cachedAsarSha);
+  }
+  try {
+    const child = spawn(py, args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+    console.log(`[AgColorMod] Spawned post-update auto-repatch watcher (${reason}, py=${py})`);
+  } catch (err) {
+    watcherSpawned = false;
+    console.warn('[AgColorMod] Failed to spawn post-update watcher:', err?.message || err);
+  }
+}
+
+function ensureQuitUpdateHook() {
+  if (quitHookRegistered) return;
+  quitHookRegistered = true;
+
+  // Record current patched app.asar hash and mtime once so watcher can detect replacement
+  try {
+    const asarPath = getAsarPath();
+    if (asarPath) {
+      cachedAsarMtimeMs = fs.statSync(asarPath).mtimeMs;
+      const h = crypto.createHash('sha256');
+      h.update(fs.readFileSync(asarPath));
+      cachedAsarSha = h.digest('hex');
+    }
+  } catch {}
+
+  const onQuitCheck = (trigger) => {
+    try {
+      if (updatePending || hasNewPendingUpdate()) {
+        spawnPostUpdateWatcher(trigger);
+      }
+    } catch {}
+  };
+
+  try {
+    const { app } = getElectron();
+    app?.on?.('before-quit', () => onQuitCheck('before-quit'));
+    app?.on?.('will-quit', () => onQuitCheck('will-quit'));
+  } catch {}
+}
+
+function spyUpdaterStateOnContents(hubContents) {
+  try {
+    if (!hubContents || hubContents.__agUpdaterSpied || typeof hubContents.send !== 'function') return;
+    hubContents.__agUpdaterSpied = true;
+    const origSend = hubContents.send.bind(hubContents);
+    hubContents.send = (channel, ...args) => {
+      if (channel === 'updater:state-changed') {
+        const st = args[0];
+        if (st && typeof st.type === 'string' && UPDATE_PENDING_STATES.has(st.type)) {
+          updatePending = true;
+        }
+      }
+      return origSend(channel, ...args);
+    };
+  } catch {}
+}
 
 // --- Minimal pure-JS PNG encoder for crisp HiDPI rounded-square menu icons ---
 const CRC_TABLE = (() => {
@@ -419,6 +564,8 @@ function attach(win, hubContents, injectedElectron) {
     if (injectedElectron) electron = injectedElectron;
     if (!hubContents || hubContents.isDestroyed?.()) return;
     ensureIpc();
+    ensureQuitUpdateHook();
+    spyUpdaterStateOnContents(hubContents);
     trackedContents.add(hubContents);
 
     let cssKey = null;
